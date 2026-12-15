@@ -1,0 +1,139 @@
+@page "/store"
+
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Equipment Store | Dive Hub</PageTitle>
+
+<section class="commerce-page">
+    <div class="container">
+        <header class="commerce-hero">
+            <div>
+                <span class="eyebrow dark">DIVE EQUIPMENT</span>
+                <h1>Built for your next descent</h1>
+                <p>Browse available equipment, current promotions and upcoming releases.</p>
+            </div>
+            <a class="btn btn-secondary" href="/store/cart">View cart</a>
+        </header>
+
+        <nav class="store-sections" aria-label="Store sections">
+            <a href="/store">All products</a>
+            <a href="/store?featured=true">Featured</a>
+            <a href="/store?sort=newest">New products</a>
+            <a href="/store?upcoming=true">Upcoming</a>
+            @foreach (var collection in Collections)
+            { <a href="/store?collectionId=@collection.Id">@collection.Name</a> }
+        </nav>
+
+        @if (Categories.Count > 0)
+        {
+            <nav class="category-nav" aria-label="Product categories">
+                @foreach (var category in Categories)
+                { <a href="/store?categoryId=@category.Id">@category.Name</a> }
+            </nav>
+        }
+
+        <form method="get" class="commerce-filter" role="search">
+            <label for="store-search">Search catalog</label>
+            <div>
+                @if (CategoryId is int categoryId) { <input type="hidden" name="categoryId" value="@categoryId" /> }
+                <input id="store-search" name="search" value="@Search" maxlength="150"
+                       placeholder="Product, model or technical feature" />
+                <button class="btn btn-primary" type="submit">Search</button>
+            </div>
+        </form>
+
+        @if (LoadError)
+        {
+            <div class="notice error" role="alert">The store is temporarily unavailable.</div>
+        }
+        else if (Products.Count == 0)
+        {
+            <div class="empty-state"><h2>No matching products</h2><p>Try a different search.</p></div>
+        }
+        else
+        {
+            <div class="product-grid">
+                @foreach (var product in Products)
+                {
+                    var variant = product.Variants.FirstOrDefault(x => x.IsActive);
+                    <article class="product-card">
+                        <a class="product-image" href="/store/products/@product.Slug">
+                            @if (product.Images.FirstOrDefault() is { } image)
+                            {
+                                <img src="/store/products/@product.Id/images/@image.Id"
+                                     alt="@image.AltText" loading="lazy" />
+                            }
+                            else
+                            {
+                                <span aria-hidden="true">DIVE HUB</span>
+                            }
+                        </a>
+                        <div class="product-card-body">
+                            <span class="product-meta">@product.Brand · @product.Category</span>
+                            <h2><a href="/store/products/@product.Slug">@product.Name</a></h2>
+                            <p>@product.ShortDescription</p>
+                            @if (product.IsUpcoming)
+                            {
+                                <span class="commerce-badge">Upcoming</span>
+                            }
+                            else if (variant is not null)
+                            {
+                                <div class="product-price">
+                                    @if (variant.DiscountAmount > 0)
+                                    {
+                                        <s>@variant.ListPrice.ToString("N2") @variant.Currency</s>
+                                    }
+                                    <strong>@variant.Price.ToString("N2") @variant.Currency</strong>
+                                </div>
+                                <form method="post" action="/store/cart/add">
+                                    <CsrfField />
+                                    <input type="hidden" name="VariantId" value="@variant.Id" />
+                                    <input type="hidden" name="Quantity" value="1" />
+                                    <button class="btn btn-primary" type="submit"
+                                            disabled="@(variant.Stock <= 0)">
+                                        @(variant.Stock > 0 ? "Add to cart" : "Out of stock")
+                                    </button>
+                                </form>
+                            }
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "search")]
+    public string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "categoryId")] public int? CategoryId { get; set; }
+    [SupplyParameterFromQuery(Name = "collectionId")] public int? CollectionId { get; set; }
+    [SupplyParameterFromQuery(Name = "featured")] public bool? Featured { get; set; }
+    [SupplyParameterFromQuery(Name = "upcoming")] public bool? Upcoming { get; set; }
+    [SupplyParameterFromQuery(Name = "sort")] public string? Sort { get; set; }
+
+    private IReadOnlyList<CommerceProductItem> Products = [];
+    private IReadOnlyList<CommerceLookupItem> Categories = [], Collections = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            var parts = new List<string> { "pageSize=24" };
+            if (!string.IsNullOrWhiteSpace(Search)) parts.Add($"search={Uri.EscapeDataString(Search.Trim())}");
+            if (CategoryId.HasValue) parts.Add($"categoryId={CategoryId}");
+            if (CollectionId.HasValue) parts.Add($"collectionId={CollectionId}");
+            if (Featured.HasValue) parts.Add($"featured={Featured.Value.ToString().ToLowerInvariant()}");
+            if (Upcoming.HasValue) parts.Add($"upcoming={Upcoming.Value.ToString().ToLowerInvariant()}");
+            if (!string.IsNullOrWhiteSpace(Sort)) parts.Add($"sort={Uri.EscapeDataString(Sort)}");
+            Products = (await CommerceApi.GetProductsAsync("?" + string.Join("&", parts)))?.Items ?? [];
+            Categories = await CommerceApi.GetLookupsAsync("categories") ?? [];
+            Collections = await CommerceApi.GetLookupsAsync("collections") ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            LoadError = true;
+        }
+    }
+}

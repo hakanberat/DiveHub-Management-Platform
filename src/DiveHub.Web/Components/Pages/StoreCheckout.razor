@@ -1,0 +1,95 @@
+@page "/store/checkout"
+@attribute [Authorize(Roles = "Customer")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Checkout | Dive Hub</PageTitle>
+
+<section class="commerce-page">
+    <div class="container commerce-narrow">
+        <header class="commerce-hero"><div><span class="eyebrow dark">SECURE CHECKOUT</span><h1>Delivery details</h1><p>Prices and stock are verified once more before the order is created.</p></div></header>
+
+        @if (Status == "conflict")
+        { <div class="notice error">Stock, pricing or your cart changed. Return to the cart and review it.</div> }
+        @if (LoadError)
+        { <div class="notice error">Checkout information could not be loaded.</div> }
+        else if (Cart is null || Cart.Items.Count == 0)
+        { <div class="empty-state"><h2>Your cart is empty</h2><a class="btn btn-primary" href="/store">Browse equipment</a></div> }
+        else
+        {
+            <div class="checkout-layout">
+                <div>
+                    <section class="commerce-panel">
+                        <h2>Select a delivery address</h2>
+                        @if (Addresses.Count == 0)
+                        { <p>Add an address below before placing the order.</p> }
+                        else
+                        {
+                            <form method="post" action="/store/account/checkout" class="commerce-form">
+                                <CsrfField />
+                                <input type="hidden" name="CartVersion" value="@Cart.Version" />
+                                <input type="hidden" name="IdempotencyKey" value="@IdempotencyKey" />
+                                @foreach (var address in Addresses)
+                                {
+                                    <label class="address-choice">
+                                        <input type="radio" name="AddressId" value="@address.Id" required />
+                                        <span><strong>@address.Label · @address.FullName</strong>@address.AddressLine1, @address.City, @address.CountryCode<br />@address.Phone</span>
+                                    </label>
+                                }
+                                <button class="btn btn-primary" type="submit">Place order · @Cart.Total.ToString("N2") @Cart.Currency</button>
+                            </form>
+                        }
+                    </section>
+
+                    <section class="commerce-panel">
+                        <h2>Add a new address</h2>
+                        <form method="post" action="/store/account/addresses" class="commerce-form form-grid">
+                            <CsrfField />
+                            <label>Label<input name="Label" maxlength="120" required /></label>
+                            <label>Full name<input name="FullName" maxlength="160" required /></label>
+                            <label class="span-2">Address<input name="AddressLine1" maxlength="240" required /></label>
+                            <label class="span-2">Address line 2<input name="AddressLine2" maxlength="240" /></label>
+                            <label>City<input name="City" maxlength="100" required /></label>
+                            <label>Region<input name="Region" maxlength="100" /></label>
+                            <label>Postal code<input name="PostalCode" maxlength="20" required /></label>
+                            <label>Country code<input name="CountryCode" maxlength="2" pattern="[A-Za-z]{2}" value="TR" required /></label>
+                            <label class="span-2">Phone<input name="Phone" maxlength="50" required /></label>
+                            <button class="btn btn-secondary span-2" type="submit">Save address</button>
+                        </form>
+                    </section>
+                </div>
+                <aside class="cart-summary">
+                    <h2>Order summary</h2>
+                    @foreach (var line in Cart.Items)
+                    { <div><span>@line.Quantity × @line.ProductName</span><strong>@line.Total.ToString("N2") @line.Currency</strong></div> }
+                    <hr /><div><span>Total</span><strong>@Cart.Total.ToString("N2") @Cart.Currency</strong></div>
+                </aside>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private ShoppingCartItemDto? Cart;
+    private IReadOnlyList<CustomerAddressItem> Addresses = [];
+    private Guid IdempotencyKey = Guid.NewGuid();
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        if (context is null) { LoadError = true; return; }
+        try
+        {
+            var token = await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Cart = await CommerceApi.GetCartAsync(CommerceCartCookie.Get(context), token);
+            Addresses = await CommerceApi.GetAddressesAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        { LoadError = true; }
+    }
+}

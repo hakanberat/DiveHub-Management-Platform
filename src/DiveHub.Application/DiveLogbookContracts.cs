@@ -1,0 +1,65 @@
+namespace DiveHub.Application;
+
+public sealed record DiveLogEntryDto(
+    long Id,
+    int DiveNumber,
+    DateOnly DiveDate,
+    string DiveSite,
+    string? Location,
+    TimeOnly? EntryTime,
+    TimeOnly? ExitTime,
+    decimal MaxDepthMeters,
+    int BottomTimeMinutes,
+    int? SurfaceIntervalMinutes,
+    decimal? WaterTemperatureCelsius,
+    decimal? VisibilityMeters,
+    string? GasMixture,
+    int? CylinderStartPressureBar,
+    int? CylinderEndPressureBar,
+    string? SuitType,
+    string? SuitLength,
+    decimal? SuitThicknessMm,
+    decimal? WeightKg,
+    string? EquipmentConfiguration,
+    string? DiveBuddy,
+    string? DiveInstructor,
+    string? DiveConditions,
+    string? Notes,
+    DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc,
+    byte[] RowVersion);
+
+public sealed record SaveDiveLogEntryRequest(
+    int DiveNumber,
+    DateOnly DiveDate,
+    string DiveSite,
+    string? Location,
+    TimeOnly? EntryTime,
+    TimeOnly? ExitTime,
+    decimal MaxDepthMeters,
+    int BottomTimeMinutes,
+    int? SurfaceIntervalMinutes,
+    decimal? WaterTemperatureCelsius,
+    decimal? VisibilityMeters,
+    string? GasMixture,
+    int? CylinderStartPressureBar,
+    int? CylinderEndPressureBar,
+    string? SuitType,
+    string? SuitLength,
+    decimal? SuitThicknessMm,
+    decimal? WeightKg,
+    string? EquipmentConfiguration,
+    string? DiveBuddy,
+    string? DiveInstructor,
+    string? DiveConditions,
+    string? Notes,
+    byte[]? RowVersion = null);
+
+public sealed record DeleteDiveLogEntryRequest(byte[] RowVersion);
+
+public sealed record DiveLogbookStats(
+    int TotalDives,
+    int TotalBottomTimeMinutes,
+    decimal MaxDepthMeters,
+    DateOnly? LastDiveDate,
+    string? LastDiveSite);

@@ -1,0 +1,133 @@
+@page "/store/products/{Slug}"
+
+@inject CommerceApiClient CommerceApi
+@inject IHttpContextAccessor RequestContext
+
+<PageTitle>@(Product?.Name ?? "Product") | Dive Hub</PageTitle>
+
+<section class="commerce-page">
+    <div class="container">
+        <a class="commerce-back" href="/store">← Back to store</a>
+
+        @if (LoadError || Product is null)
+        {
+            <div class="notice error" role="alert">This product could not be loaded.</div>
+        }
+        else
+        {
+            <div class="product-detail">
+                <div class="product-gallery">
+                    @if (Product.Images.Count > 0)
+                    {
+                        @foreach (var image in Product.Images)
+                        {
+                            <img src="/store/products/@Product.Id/images/@image.Id" alt="@image.AltText" />
+                        }
+                    }
+                    else
+                    {
+                        <div class="product-image product-image-large"><span>DIVE HUB</span></div>
+                    }
+                </div>
+                <article class="product-summary">
+                    <nav class="product-breadcrumb" aria-label="Breadcrumb">
+                        <a href="/store">Store</a>
+                        @foreach (var category in Breadcrumb)
+                        { <span aria-hidden="true">/</span><a href="/store?categoryId=@category.Id">@category.Name</a> }
+                    </nav>
+                    <span class="product-meta">@Product.Brand · @Product.Category</span>
+                    <h1>@Product.Name</h1>
+                    <p class="product-lead">@Product.ShortDescription</p>
+                    <p>@Product.Description</p>
+
+                    @if (RequestContext.HttpContext?.User.IsInRole("Customer") == true)
+                    {
+                        <form method="post" action="/store/account/wishlist/add">
+                            <CsrfField />
+                            <input type="hidden" name="ProductId" value="@Product.Id" />
+                            <button class="btn btn-secondary" type="submit">Save to wishlist</button>
+                        </form>
+                    }
+
+                    @if (Product.IsUpcoming)
+                    {
+                        <div class="notice">This release is listed for preview and cannot be purchased yet.</div>
+                    }
+                    else
+                    {
+                        @foreach (var variant in Product.Variants.Where(x => x.IsActive))
+                        {
+                            <div class="variant-row">
+                                <div>
+                                    <strong>@variant.Name</strong>
+                                    <span>SKU @variant.Sku · @variant.Stock in stock</span>
+                                </div>
+                                <div class="product-price">
+                                    @if (variant.DiscountAmount > 0)
+                                    {
+                                        <s>@variant.ListPrice.ToString("N2") @variant.Currency</s>
+                                    }
+                                    <strong>@variant.Price.ToString("N2") @variant.Currency</strong>
+                                </div>
+                                <form method="post" action="/store/cart/add">
+                                    <CsrfField />
+                                    <input type="hidden" name="VariantId" value="@variant.Id" />
+                                    <label>Quantity <input name="Quantity" type="number" min="1" max="99" value="1" /></label>
+                                    <button class="btn btn-primary" type="submit" disabled="@(variant.Stock <= 0)">
+                                        @(variant.Stock > 0 ? "Add to cart" : "Out of stock")
+                                    </button>
+                                </form>
+                            </div>
+                        }
+                    }
+
+                    @if (Product.Attributes.Count > 0)
+                    {
+                        <h2>Technical details</h2>
+                        <dl class="product-specs">
+                            @foreach (var spec in Product.Attributes)
+                            {
+                                <div><dt>@spec.Name</dt><dd>@spec.Value @spec.Unit</dd></div>
+                            }
+                        </dl>
+                    }
+                </article>
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    private CommerceProductItem? Product;
+    private IReadOnlyList<CommerceLookupItem> Categories = [];
+    private IReadOnlyList<CommerceLookupItem> Breadcrumb = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        try
+        {
+            Product = await CommerceApi.GetProductAsync(Slug);
+            Categories = await CommerceApi.GetLookupsAsync("categories") ?? [];
+            Breadcrumb = Product is null ? [] : BuildBreadcrumb(Product.CategoryId);
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        { LoadError = true; }
+    }
+
+    private IReadOnlyList<CommerceLookupItem> BuildBreadcrumb(int categoryId)
+    {
+        var byId = Categories.ToDictionary(x => x.Id);
+        var result = new List<CommerceLookupItem>();
+        var seen = new HashSet<int>();
+        while (byId.TryGetValue(categoryId, out var item) && seen.Add(categoryId))
+        {
+            result.Add(item);
+            if (item.ParentId is not int parent) break;
+            categoryId = parent;
+        }
+        result.Reverse();
+        return result;
+    }
+}

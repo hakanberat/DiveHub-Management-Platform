@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>DiveHub.Mobile</RootNamespace>
+    <UseMaui>true</UseMaui>
+    <SingleProject>true</SingleProject>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationTitle>Dive Hub</ApplicationTitle>
+    <ApplicationId>com.divehub.mobile</ApplicationId>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <ApplicationVersion>1</ApplicationVersion>
+    <SupportedOSPlatformVersion>24.0</SupportedOSPlatformVersion>
+    <EnableFirebaseMessaging Condition="'$(EnableFirebaseMessaging)' == ''">false</EnableFirebaseMessaging>
+    <DefineConstants Condition="'$(EnableFirebaseMessaging)' == 'true'">$(DefineConstants);FIREBASE_MESSAGING</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DiveHub.Application\DiveHub.Application.csproj" />
+    <ProjectReference Include="..\DiveHub.Domain\DiveHub.Domain.csproj" />
+    <PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <MauiAsset Include="Resources\Raw\appsettings.json" LogicalName="appsettings.json" />
+    <MauiImage Include="..\DiveHub.Web\wwwroot\images\divehub-logo.png"
+               Link="Resources\Images\divehub_logo.png" />
+    <MauiIcon Include="Resources\AppIcon\divehub_launcher.svg"
+          ForegroundFile="Resources\AppIcon\divehub_foreground.png"
+          Color="#072B3B" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableFirebaseMessaging)' == 'true'">
+    <PackageReference Include="Xamarin.Firebase.Messaging" Version="126.0.1" />
+    <GoogleServicesJson Include="google-services.json"
+                        Condition="Exists('google-services.json')" />
+  </ItemGroup>
+
+  <Target Name="ValidateFirebaseConfiguration"
+          BeforeTargets="PrepareForBuild"
+          Condition="'$(EnableFirebaseMessaging)' == 'true' and !Exists('google-services.json')">
+    <Error Text="EnableFirebaseMessaging=true requires src\DiveHub.Mobile\google-services.json." />
+  </Target>
+</Project>

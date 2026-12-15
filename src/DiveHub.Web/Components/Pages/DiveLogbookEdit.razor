@@ -1,0 +1,123 @@
+@page "/logbook/new"
+@page "/logbook/{Id:long}/edit"
+
+@attribute [Authorize(Roles = "Customer")]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authorization
+@using DiveHub.Application
+@using DiveHub.Web.Services
+
+@inject IHttpContextAccessor RequestContext
+@inject DiveLogbookApiClient LogbookApi
+
+<PageTitle>@(Id.HasValue ? "Edit Dive" : "Log a Dive") | Dive Hub</PageTitle>
+
+<section class="booking-page">
+    <div class="container">
+        <div class="booking-heading">
+            <span class="eyebrow dark">PERSONAL DIVE LOGBOOK</span>
+            <h1>@(Id.HasValue ? "Edit Dive" : "Log a Dive")</h1>
+            <p>Record a completed dive. Booking information is never converted automatically.</p>
+        </div>
+
+        @if (LoadError)
+        {
+            <div class="notice error" role="alert">The dive entry could not be loaded.</div>
+        }
+        else
+        {
+            @if (!string.IsNullOrWhiteSpace(StatusMessage))
+            {
+                <div class="notice error" role="alert">@StatusMessage</div>
+            }
+
+            <form method="post" action="@FormAction" class="booking-card">
+                <CsrfField />
+                @if (Entry is not null)
+                {
+                    <input type="hidden" name="RowVersion" value="@Convert.ToBase64String(Entry.RowVersion)" />
+                }
+
+                <h2>Dive details</h2>
+                <div class="form-grid">
+                    <LogbookField Name="DiveNumber" Label="Dive number" InputType="number" Value="@Invariant(Entry?.DiveNumber)" Min="1" Step="1" Required />
+                    <div class="form-field"><label for="DiveDate">Dive date</label><input id="DiveDate" name="DiveDate" type="date" value="@DiveDate" max="@DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd")" required /></div>
+                    <LogbookField Name="DiveSite" Label="Dive site" Value="@Entry?.DiveSite" MaxLength="200" Required />
+                    <LogbookField Name="Location" Label="Location" Value="@Entry?.Location" MaxLength="200" />
+                    <LogbookField Name="MaxDepthMeters" Label="Maximum depth (m)" InputType="number" Value="@Invariant(Entry?.MaxDepthMeters)" Min="0" Max="400" Step="0.1" Required />
+                    <LogbookField Name="BottomTimeMinutes" Label="Bottom time (minutes)" InputType="number" Value="@Invariant(Entry?.BottomTimeMinutes)" Min="1" Max="1440" Step="1" Required />
+                    <LogbookField Name="EntryTime" Label="Entry time" InputType="time" Value="@Entry?.EntryTime?.ToString("HH:mm")" />
+                    <LogbookField Name="ExitTime" Label="Exit time" InputType="time" Value="@Entry?.ExitTime?.ToString("HH:mm")" />
+                    <LogbookField Name="SurfaceIntervalMinutes" Label="Surface interval (minutes)" InputType="number" Value="@Invariant(Entry?.SurfaceIntervalMinutes)" Min="0" Max="10080" Step="1" />
+                    <LogbookField Name="WaterTemperatureCelsius" Label="Water temperature (°C)" InputType="number" Value="@Invariant(Entry?.WaterTemperatureCelsius)" Min="-5" Max="60" Step="0.1" />
+                    <LogbookField Name="VisibilityMeters" Label="Visibility (m)" InputType="number" Value="@Invariant(Entry?.VisibilityMeters)" Min="0" Max="1000" Step="0.1" />
+                    <LogbookField Name="GasMixture" Label="Gas mixture" Value="@Entry?.GasMixture" MaxLength="80" />
+                    <LogbookField Name="CylinderStartPressureBar" Label="Starting pressure (bar)" InputType="number" Value="@Invariant(Entry?.CylinderStartPressureBar)" Min="0" Max="500" Step="1" />
+                    <LogbookField Name="CylinderEndPressureBar" Label="Ending pressure (bar)" InputType="number" Value="@Invariant(Entry?.CylinderEndPressureBar)" Min="0" Max="500" Step="1" />
+                </div>
+
+                <h2>Equipment and people</h2>
+                <div class="form-grid">
+                    <LogbookField Name="SuitType" Label="Suit type" Value="@Entry?.SuitType" MaxLength="80" />
+                    <LogbookField Name="SuitLength" Label="Suit length" Value="@Entry?.SuitLength" MaxLength="80" />
+                    <LogbookField Name="SuitThicknessMm" Label="Suit thickness (mm)" InputType="number" Value="@Invariant(Entry?.SuitThicknessMm)" Min="0" Max="30" Step="0.1" />
+                    <LogbookField Name="WeightKg" Label="Weight (kg)" InputType="number" Value="@Invariant(Entry?.WeightKg)" Min="0" Max="300" Step="0.1" />
+                    <LogbookField Name="DiveBuddy" Label="Dive buddy" Value="@Entry?.DiveBuddy" MaxLength="200" />
+                    <LogbookField Name="DiveInstructor" Label="Dive instructor" Value="@Entry?.DiveInstructor" MaxLength="200" />
+                </div>
+
+                <div class="form-field"><label for="EquipmentConfiguration">Equipment configuration</label><textarea id="EquipmentConfiguration" name="EquipmentConfiguration" maxlength="2000" rows="4">@Entry?.EquipmentConfiguration</textarea></div>
+                <div class="form-field"><label for="DiveConditions">Dive conditions</label><textarea id="DiveConditions" name="DiveConditions" maxlength="1000" rows="4">@Entry?.DiveConditions</textarea></div>
+                <div class="form-field"><label for="Notes">Personal notes</label><textarea id="Notes" name="Notes" maxlength="4000" rows="4">@Entry?.Notes</textarea></div>
+
+                <div class="form-actions">
+                    <button class="btn btn-primary" type="submit">@(Id.HasValue ? "Save Changes" : "Create Entry")</button>
+                    <a class="btn btn-secondary" href="/logbook">Cancel</a>
+                </div>
+            </form>
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter] public long? Id { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private DiveLogEntryDto? Entry;
+    private bool LoadError;
+
+    private string FormAction => Id.HasValue ? $"/logbook/{Id.Value}/update" : "/logbook/create";
+    private string DiveDate => (Entry?.DiveDate ?? DateOnly.FromDateTime(DateTime.UtcNow)).ToString("yyyy-MM-dd");
+    private string? StatusMessage => Status switch
+    {
+        "invalid" => "Review the highlighted values and try again.",
+        "duplicate" => "That dive number is already used in your logbook.",
+        "conflict" => "This dive changed in another session. Reload before editing again.",
+        _ => null
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!Id.HasValue)
+            return;
+        var context = RequestContext.HttpContext;
+        var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            LoadError = true;
+            return;
+        }
+        try
+        {
+            Entry = await LogbookApi.GetAsync(token, Id.Value, context!.RequestAborted);
+            LoadError = Entry is null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            LoadError = true;
+        }
+    }
+
+    private static string? Invariant(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture);
+}

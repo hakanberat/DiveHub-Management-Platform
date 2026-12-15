@@ -1,0 +1,50 @@
+﻿# Build outputs
+**/bin/
+**/obj/
+**/publish/
+.vs/
+.vscode/
+.idea/
+
+# Local settings and secrets
+appsettings*.json
+!src/DiveHub.Mobile/Resources/Raw/appsettings.json
+launchSettings.json
+.env
+.env.*
+!.env.example
+!deploy/.env.example
+secrets.json
+*.pfx
+*.p12
+*.pem
+*.key
+id_rsa
+google-services.json
+*firebase*service-account*.json
+
+# Database and backups
+*.db
+*.sqlite
+*.sqlite3
+*.mdf
+*.ldf
+*.bak
+*.bacpac
+
+# Logs and temporary files
+*.log
+*.tmp
+*.user
+*.suo
+TestResults/
+Coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# Mobile and container outputs
+*.apk
+*.aab
+*.ipa
+docker-compose.override.yml

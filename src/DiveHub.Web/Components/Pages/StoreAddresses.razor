@@ -1,0 +1,79 @@
+@page "/store/addresses"
+@attribute [Authorize(Roles = "Customer")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>My Addresses | Dive Hub</PageTitle>
+
+<section class="commerce-page"><div class="container commerce-narrow">
+    <header class="commerce-hero"><div><span class="eyebrow dark">DELIVERY DETAILS</span><h1>My addresses</h1><p>Manage the delivery addresses available during checkout.</p></div></header>
+    @if (!string.IsNullOrWhiteSpace(Status)) { <div class="notice @(Status == "error" || Status == "invalid" ? "error" : "success")">@Status.Replace('-', ' ')</div> }
+    @if (LoadError) { <div class="notice error">Addresses could not be loaded.</div> }
+    else
+    {
+        @if (Addresses.Count == 0) { <div class="empty-state"><h2>No saved address</h2><p>Add your first delivery address below.</p></div> }
+        else
+        {
+            <div class="order-list">
+                @foreach (var address in Addresses)
+                {
+                    <article class="order-card"><header><div><span class="product-meta">@address.Label</span><h2>@address.FullName</h2></div></header>
+                        <p>@address.AddressLine1@if (!string.IsNullOrWhiteSpace(address.AddressLine2)) { <text>, @address.AddressLine2</text> }<br />@address.PostalCode @address.City@if (!string.IsNullOrWhiteSpace(address.Region)) { <text>, @address.Region</text> } · @address.CountryCode<br />@address.Phone</p>
+                        <details><summary>Edit address</summary>
+                            <form method="post" action="/store/account/addresses/update" class="commerce-form form-grid">
+                                <CsrfField /><input type="hidden" name="AddressId" value="@address.Id" />
+                                <label>Label<input name="Label" maxlength="120" value="@address.Label" required /></label>
+                                <label>Full name<input name="FullName" maxlength="160" value="@address.FullName" required /></label>
+                                <label class="span-2">Address<input name="AddressLine1" maxlength="240" value="@address.AddressLine1" required /></label>
+                                <label class="span-2">Address line 2<input name="AddressLine2" maxlength="240" value="@address.AddressLine2" /></label>
+                                <label>City<input name="City" maxlength="100" value="@address.City" required /></label>
+                                <label>Region<input name="Region" maxlength="100" value="@address.Region" /></label>
+                                <label>Postal code<input name="PostalCode" maxlength="20" value="@address.PostalCode" required /></label>
+                                <label>Country code<input name="CountryCode" maxlength="2" pattern="[A-Za-z]{2}" value="@address.CountryCode" required /></label>
+                                <label class="span-2">Phone<input name="Phone" maxlength="50" value="@address.Phone" required /></label>
+                                <button class="btn btn-secondary span-2" type="submit">Update address</button>
+                            </form>
+                        </details>
+                        <form method="post" action="/store/account/addresses/delete"><CsrfField /><input type="hidden" name="AddressId" value="@address.Id" /><button class="link-danger" type="submit">Delete address</button></form>
+                    </article>
+                }
+            </div>
+        }
+
+        <section class="commerce-panel"><h2>Add an address</h2>
+            <form method="post" action="/store/account/addresses" class="commerce-form form-grid">
+                <CsrfField /><input type="hidden" name="ReturnTo" value="addresses" />
+                <label>Label<input name="Label" maxlength="120" required /></label>
+                <label>Full name<input name="FullName" maxlength="160" required /></label>
+                <label class="span-2">Address<input name="AddressLine1" maxlength="240" required /></label>
+                <label class="span-2">Address line 2<input name="AddressLine2" maxlength="240" /></label>
+                <label>City<input name="City" maxlength="100" required /></label>
+                <label>Region<input name="Region" maxlength="100" /></label>
+                <label>Postal code<input name="PostalCode" maxlength="20" required /></label>
+                <label>Country code<input name="CountryCode" maxlength="2" pattern="[A-Za-z]{2}" value="TR" required /></label>
+                <label class="span-2">Phone<input name="Phone" maxlength="50" required /></label>
+                <button class="btn btn-primary span-2" type="submit">Save address</button>
+            </form>
+        </section>
+    }
+</div></section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private IReadOnlyList<CustomerAddressItem> Addresses = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Addresses = await CommerceApi.GetAddressesAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+}

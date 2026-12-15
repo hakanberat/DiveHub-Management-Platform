@@ -1,0 +1,11 @@
+<div class="variant-editor-row">
+    <input type="hidden" name="VariantId" value="@Variant?.Id" />
+    <label>Name<input name="VariantName" value="@Variant?.Name" maxlength="120" /></label>
+    <label>SKU<input name="VariantSku" value="@Variant?.Sku" maxlength="60" /></label>
+    <label>Price<input name="VariantPrice" type="number" min="0.01" step="0.01" value="@(Variant?.ListPrice.ToString(System.Globalization.CultureInfo.InvariantCulture))" /></label>
+    <label>Currency<select name="VariantCurrency">@foreach (var currency in CommerceRules.SupportedCurrencies) { <option value="@currency" selected="@(Variant?.Currency == currency || Variant is null && currency == "EUR")">@currency</option> }</select></label>
+    <label>Low stock threshold<input name="VariantLowStock" type="number" min="0" value="@(Variant?.LowStockThreshold ?? 0)" /></label>
+    @if (Variant is not null) { <label class="check-label"><input type="checkbox" name="ActiveVariantId" value="@Variant.Id" checked="@Variant.IsActive" /> Active</label> }
+</div>
+
+@code { [Parameter] public ProductVariantItem? Variant { get; set; } }

@@ -1,0 +1,83 @@
+name: divehub
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: api
+    image: divehub-api:${DIVEHUB_IMAGE_TAG:-local}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 200
+    mem_limit: 768m
+    cpus: 1.5
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    ports:
+      - "127.0.0.1:${DIVEHUB_API_PORT:-5080}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AllowedHosts: ${DIVEHUB_API_ALLOWED_HOSTS:?Set DIVEHUB_API_ALLOWED_HOSTS}
+      ConnectionStrings__DiveHub: ${DIVEHUB_SQLSERVER_CONNECTION:?Set DIVEHUB_SQLSERVER_CONNECTION}
+      MediaStorage__Root: /var/lib/divehub/media
+      DataProtection__KeysPath: /var/lib/divehub/api-keys
+      ReverseProxy__Enabled: "true"
+      ReverseProxy__KnownProxies__0: ${DIVEHUB_REVERSE_PROXY_IP:?Set DIVEHUB_REVERSE_PROXY_IP}
+      PushNotifications__Enabled: ${DIVEHUB_PUSH_ENABLED:-false}
+      PushNotifications__ProjectId: ${DIVEHUB_FCM_PROJECT_ID:-}
+      PushNotifications__ServiceAccountJsonPath: ${DIVEHUB_FCM_CREDENTIAL_PATH:-}
+    volumes:
+      - divehub-media:/var/lib/divehub/media
+      - divehub-api-keys:/var/lib/divehub/api-keys
+    networks:
+      - backend
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: web
+    image: divehub-web:${DIVEHUB_IMAGE_TAG:-local}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 150
+    mem_limit: 512m
+    cpus: 1.0
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    ports:
+      - "127.0.0.1:${DIVEHUB_WEB_PORT:-5081}:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      AllowedHosts: ${DIVEHUB_WEB_ALLOWED_HOSTS:?Set DIVEHUB_WEB_ALLOWED_HOSTS}
+      Api__BaseUrl: ${DIVEHUB_API_BASE_URL:?Set DIVEHUB_API_BASE_URL}
+      DataProtection__KeysPath: /var/lib/divehub/web-keys
+      ReverseProxy__Enabled: "true"
+      ReverseProxy__KnownProxies__0: ${DIVEHUB_REVERSE_PROXY_IP:?Set DIVEHUB_REVERSE_PROXY_IP}
+    volumes:
+      - divehub-web-keys:/var/lib/divehub/web-keys
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - frontend
+      - backend
+
+networks:
+  frontend:
+  backend:
+    internal: false
+
+volumes:
+  divehub-media:
+  divehub-api-keys:
+  divehub-web-keys:

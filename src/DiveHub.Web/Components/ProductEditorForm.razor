@@ -1,0 +1,36 @@
+<form method="post" action="/admin/commerce/actions/product" class="commerce-form admin-product-form">
+    <CsrfField />
+    @if (Product is not null) { <input type="hidden" name="Id" value="@Product.Id" /><input type="hidden" name="RowVersion" value="@Product.RowVersion" /> }
+    <div class="form-grid">
+        <label>Name<input name="Name" maxlength="180" value="@Product?.Name" required /></label><label>Slug<input name="Slug" maxlength="200" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value="@Product?.Slug" required /></label>
+        <label>Product code<input name="ProductCode" maxlength="60" value="@Product?.ProductCode" required /></label><label>Model<input name="Model" maxlength="100" value="@Product?.Model" /></label>
+        <label>Brand<select name="BrandId" required><option value="">Choose</option>@foreach (var item in Brands) { <option value="@item.Id" selected="@(Product?.BrandId == item.Id)">@item.Name</option> }</select></label>
+        <label>Vendor<select name="VendorId" required><option value="">Choose</option>@foreach (var item in Vendors) { <option value="@item.Id" selected="@(Product?.VendorId == item.Id)">@item.Name</option> }</select></label>
+        <label>Category<select name="CategoryId" required><option value="">Choose</option>@foreach (var item in Categories) { <option value="@item.Id" selected="@(Product?.CategoryId == item.Id)">@item.Name</option> }</select></label>
+        <label>Available from (UTC)<input type="datetime-local" name="AvailableFromUtc" value="@DateValue(Product?.AvailableFromUtc)" /></label>
+        <label class="span-2">Short description<textarea name="ShortDescription" maxlength="400" required>@Product?.ShortDescription</textarea></label>
+        <label class="span-2">Description<textarea name="Description" maxlength="8000" rows="6" required>@Product?.Description</textarea></label>
+        <label class="span-2">Technical information<textarea name="TechnicalInformation" maxlength="8000" rows="5">@Product?.TechnicalInformation</textarea></label>
+    </div>
+    <div class="inline-actions"><label class="check-label"><input type="checkbox" name="IsActive" value="true" checked="@(Product?.IsActive ?? true)" /> Active</label><label class="check-label"><input type="checkbox" name="IsPublished" value="true" checked="@(Product?.IsPublished ?? false)" /> Published</label><label class="check-label"><input type="checkbox" name="IsFeatured" value="true" checked="@(Product?.IsFeatured ?? false)" /> Featured</label><label class="check-label"><input type="checkbox" name="IsUpcoming" value="true" checked="@(Product?.IsUpcoming ?? false)" /> Upcoming</label></div>
+
+    <h3>Variants</h3>
+    @foreach (var variant in Product?.Variants ?? []) { <VariantEditorRow Variant="variant" /> }
+    <VariantEditorRow /><VariantEditorRow />
+
+    <h3>Attributes</h3>
+    @foreach (var value in Product?.Attributes ?? [])
+    { <div class="variant-editor-row"><input type="hidden" name="AttributeDefinitionId" value="@value.DefinitionId" /><label>@value.Name<input name="AttributeValue" value="@value.Value" maxlength="300" /></label></div> }
+    @if (Attributes.Count > 0)
+    { <div class="variant-editor-row"><label>Additional attribute<select name="AttributeDefinitionId"><option value="">Choose</option>@foreach (var item in Attributes) { <option value="@item.Id">@item.Name</option> }</select></label><label>Value<input name="AttributeValue" maxlength="300" /></label></div> }
+    <button class="btn btn-primary" type="submit">@(Product is null ? "Create product" : "Save product")</button>
+</form>
+
+@code {
+    [Parameter] public CommerceProductItem? Product { get; set; }
+    [Parameter] public IReadOnlyList<CommerceLookupItem> Brands { get; set; } = [];
+    [Parameter] public IReadOnlyList<CommerceLookupItem> Vendors { get; set; } = [];
+    [Parameter] public IReadOnlyList<CommerceLookupItem> Categories { get; set; } = [];
+    [Parameter] public IReadOnlyList<CommerceLookupItem> Attributes { get; set; } = [];
+    private static string? DateValue(DateTime? value) => value?.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm");
+}

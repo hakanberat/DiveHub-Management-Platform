@@ -1,0 +1,42 @@
+@page "/store/wishlist"
+@attribute [Authorize(Roles = "Customer")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Wishlist | Dive Hub</PageTitle>
+
+<section class="commerce-page"><div class="container">
+    <header class="commerce-hero"><div><span class="eyebrow dark">SAVED EQUIPMENT</span><h1>Wishlist</h1></div></header>
+    @if (LoadError) { <div class="notice error">Wishlist could not be loaded.</div> }
+    else if (Items.Count == 0) { <div class="empty-state"><h2>Nothing saved yet</h2><a class="btn btn-primary" href="/store">Browse equipment</a></div> }
+    else { <div class="product-grid">
+        @foreach (var item in Items)
+        {
+            var variant = item.Product.Variants.FirstOrDefault(x => x.IsActive && x.Stock > 0);
+            <article class="product-card"><div class="product-card-body">
+                <span class="product-meta">@item.Product.Brand</span><h2><a href="/store/products/@item.Product.Slug">@item.Product.Name</a></h2>
+                @if (variant is not null)
+                { <form method="post" action="/store/account/wishlist/move"><CsrfField /><input type="hidden" name="ProductId" value="@item.Product.Id" /><input type="hidden" name="VariantId" value="@variant.Id" /><button class="btn btn-primary" type="submit">Move to cart</button></form> }
+                <form method="post" action="/store/account/wishlist/remove"><CsrfField /><input type="hidden" name="ProductId" value="@item.Product.Id" /><button class="link-danger" type="submit">Remove</button></form>
+            </div></article>
+        }
+    </div> }
+</div></section>
+
+@code {
+    private IReadOnlyList<WishlistProductItem> Items = [];
+    private bool LoadError;
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Items = await CommerceApi.GetWishlistAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+}

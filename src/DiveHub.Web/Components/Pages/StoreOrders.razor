@@ -1,0 +1,100 @@
+@page "/store/orders"
+@attribute [Authorize(Roles = "Customer")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>My Orders | Dive Hub</PageTitle>
+
+<section class="commerce-page">
+    <div class="container commerce-narrow">
+        <header class="commerce-hero"><div><span class="eyebrow dark">ORDER HISTORY</span><h1>My orders</h1></div><a class="btn btn-secondary" href="/store">Continue shopping</a></header>
+
+        @if (Status == "created") { <div class="notice success">Your order was created. Choose the available payment flow from your order details.</div> }
+        else if (Status == "cancelled") { <div class="notice success">The order was cancelled and its stock was restored.</div> }
+        else if (Status == "reviewed") { <div class="notice success">Your review was submitted for moderation.</div> }
+        else if (Status == "payment-submitted") { <div class="notice success">Your payment instruction was submitted for verification.</div> }
+
+        @if (LoadError)
+        { <div class="notice error">Orders could not be loaded.</div> }
+        else if (Orders.Count == 0)
+        { <div class="empty-state"><h2>No orders yet</h2><a class="btn btn-primary" href="/store">Browse equipment</a></div> }
+        else
+        {
+            <div class="order-list">
+                @foreach (var order in Orders)
+                {
+                    <article class="order-card">
+                        <header><div><span class="product-meta">@order.Number · @order.CreatedAtUtc.ToString("dd MMM yyyy")</span><h2>@order.Total.ToString("N2") @order.Currency</h2></div><span class="commerce-badge status-@order.Status.ToString().ToLowerInvariant()">@order.Status</span></header>
+                        <div class="order-lines">
+                            @foreach (var line in order.Items)
+                            { <div><span>@line.Quantity × @line.ProductName · @line.VariantName</span><strong>@((line.UnitPrice * line.Quantity).ToString("N2")) @line.Currency</strong></div> }
+                        </div>
+                        @if (order.Payment is { } payment)
+                        { <p><strong>Payment:</strong> @payment.Method · @payment.Status</p> }
+                        else if (order.Status == CommerceOrderStatus.PendingPayment)
+                        {
+                            <details><summary>Choose payment method</summary>
+                                <form method="post" action="/store/account/payments" class="commerce-form compact-form">
+                                    <CsrfField /><input type="hidden" name="OrderId" value="@order.Id" />
+                                    <label>Method<select name="Method" required><option value="BankTransfer">Bank transfer</option><option value="CashOnDelivery">Cash on delivery</option></select></label>
+                                    <label>Reference (optional)<input name="CustomerReference" maxlength="120" /></label>
+                                    <button class="btn btn-primary" type="submit">Submit payment instruction</button>
+                                </form>
+                            </details>
+                        }
+                        @if (order.Shipment is { } shipment)
+                        { <p><strong>Shipment:</strong> @shipment.ShippingCompanyName · @shipment.TrackingNumber</p> }
+
+                        @if (order.Status == CommerceOrderStatus.PendingPayment)
+                        {
+                            <details><summary>Cancel order</summary>
+                                <form method="post" action="/store/account/orders/cancel" class="commerce-form compact-form">
+                                    <CsrfField /><input type="hidden" name="OrderId" value="@order.Id" />
+                                    <label>Reason<input name="Reason" maxlength="500" required /></label>
+                                    <button class="btn btn-secondary" type="submit">Cancel order</button>
+                                </form>
+                            </details>
+                        }
+
+                        @if (order.Status == CommerceOrderStatus.Delivered)
+                        {
+                            @foreach (var line in order.Items.GroupBy(x => x.ProductId).Select(x => x.First()))
+                            {
+                                <details><summary>Review @line.ProductName</summary>
+                                    <form method="post" action="/store/account/reviews" class="commerce-form compact-form">
+                                        <CsrfField /><input type="hidden" name="ProductId" value="@line.ProductId" />
+                                        <label>Title<input name="Title" maxlength="160" required /></label>
+                                        <label>Review<textarea name="Content" maxlength="4000" required></textarea></label>
+                                        <button class="btn btn-primary" type="submit">Submit review</button>
+                                    </form>
+                                </details>
+                            }
+                        }
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private IReadOnlyList<CommerceOrderItemDto> Orders = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        if (context is null) { LoadError = true; return; }
+        try
+        {
+            var token = await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Orders = await CommerceApi.GetOrdersAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        { LoadError = true; }
+    }
+}

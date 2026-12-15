@@ -1,0 +1,55 @@
+@page "/store/support"
+@attribute [Authorize(Roles = "Customer")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Store Support | Dive Hub</PageTitle>
+
+<section class="commerce-page"><div class="container commerce-narrow">
+    <header class="commerce-hero"><div><span class="eyebrow dark">CUSTOMER SUPPORT</span><h1>How can we help?</h1><p>Questions and replies remain linked to your account.</p></div></header>
+
+    @if (Status is "created" or "replied") { <div class="notice success">Your message was saved.</div> }
+    @if (LoadError) { <div class="notice error">Support conversations could not be loaded.</div> }
+
+    <section class="commerce-panel">
+        <h2>Start a conversation</h2>
+        <form method="post" action="/store/account/support" class="commerce-form">
+            <CsrfField />
+            <label>Subject<input name="Subject" maxlength="180" required /></label>
+            <label>Message<textarea name="Message" rows="5" maxlength="5000" required></textarea></label>
+            <button class="btn btn-primary" type="submit">Send message</button>
+        </form>
+    </section>
+
+    <div class="support-list">
+        @foreach (var thread in Threads)
+        {
+            <article class="commerce-panel support-thread">
+                <header><div><span class="product-meta">@thread.CreatedAtUtc.ToString("dd MMM yyyy")</span><h2>@thread.Subject</h2></div><span class="commerce-badge">@thread.Status</span></header>
+                @foreach (var message in thread.Messages)
+                { <div class="support-message @(message.IsAdminReply ? "admin-reply" : "")"><strong>@(message.IsAdminReply ? "Dive Hub" : "You")</strong><p>@message.Content</p><small>@message.CreatedAtUtc.ToString("g")</small></div> }
+                @if (thread.Status != CustomerSupportStatus.Resolved)
+                { <form method="post" action="/store/account/support/reply" class="commerce-form compact-form"><CsrfField /><input type="hidden" name="ThreadId" value="@thread.Id" /><label>Reply<textarea name="Message" maxlength="5000" required></textarea></label><button class="btn btn-secondary" type="submit">Reply</button></form> }
+            </article>
+        }
+    </div>
+</div></section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private IReadOnlyList<SupportThreadItem> Threads = [];
+    private bool LoadError;
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Threads = await CommerceApi.GetSupportAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+}

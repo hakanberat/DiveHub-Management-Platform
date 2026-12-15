@@ -1,0 +1,13 @@
+<form method="post" action="/admin/commerce/actions/lookup" class="commerce-form compact-form">
+    <CsrfField /><input type="hidden" name="Kind" value="@Kind" />
+    <label>Name<input name="Name" maxlength="160" required /></label><label>Slug<input name="Slug" maxlength="180" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required /></label>
+    @if (Kind == "categories") { <label>Parent<select name="ParentId"><option value="">Root</option>@foreach (var item in Categories) { <option value="@item.Id">@item.Name</option> }</select></label><label>Sort order<input type="number" name="SortOrder" value="0" /></label> }
+    @if (ShowContact) { <label>Email<input name="Email" type="email" maxlength="254" /></label><label>Phone<input name="Phone" maxlength="50" /></label> }
+    <label class="check-label"><input type="checkbox" name="IsActive" value="true" checked /> Active</label><button class="btn btn-secondary" type="submit">Add</button>
+</form>
+
+@code {
+    [Parameter, EditorRequired] public string Kind { get; set; } = "";
+    [Parameter] public bool ShowContact { get; set; }
+    [Parameter] public IReadOnlyList<CommerceLookupItem> Categories { get; set; } = [];
+}

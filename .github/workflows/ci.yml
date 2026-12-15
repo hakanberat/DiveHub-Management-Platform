@@ -1,0 +1,249 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      run_sql_server_tests:
+        description: Run isolated SQL Server integration tests on the approved self-hosted runner
+        required: false
+        type: boolean
+        default: false
+      run_android_build:
+        description: Restore the MAUI workload and build Android on a Windows runner
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    name: .NET build, test and audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Restore with NuGet audit
+        run: |
+          dotnet restore tests/DiveHub.Tests/DiveHub.Tests.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          dotnet restore src/DiveHub.Web/DiveHub.Web.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+
+      - name: Build API and tests with analyzers
+        run: dotnet build tests/DiveHub.Tests/DiveHub.Tests.csproj --no-restore --configuration Release -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -p:TreatWarningsAsErrors=true
+
+      - name: Build Web with analyzers
+        run: dotnet build src/DiveHub.Web/DiveHub.Web.csproj --no-restore --configuration Release -p:EnableNETAnalyzers=true -p:AnalysisLevel=latest -p:TreatWarningsAsErrors=true
+
+      - name: Run isolated test suite
+        env:
+          ConnectionStrings__DiveHub: Server=127.0.0.1,1;Database=DiveHubMetadataOnly;Integrated Security=True;Encrypt=True;TrustServerCertificate=False
+        run: dotnet test tests/DiveHub.Tests/DiveHub.Tests.csproj --no-build --configuration Release --results-directory TestResults/CI --report-trx
+
+      - name: Verify EF model and migrations match
+        env:
+          ASPNETCORE_ENVIRONMENT: Testing
+          ConnectionStrings__DiveHub: Server=invalid;Database=DiveHubMigrationModelOnly;Integrated Security=True;Encrypt=True;TrustServerCertificate=False
+        run: dotnet ef migrations has-pending-model-changes --project src/DiveHub.Infrastructure/DiveHub.Infrastructure.csproj --startup-project src/DiveHub.Api/DiveHub.Api.csproj --context DiveHubDbContext --no-build --configuration Release
+
+      - name: Publish API and Web
+        run: |
+          dotnet publish src/DiveHub.Api/DiveHub.Api.csproj --no-build --configuration Release --output artifacts/api -p:UseAppHost=false
+          dotnet publish src/DiveHub.Web/DiveHub.Web.csproj --no-build --configuration Release --output artifacts/web -p:UseAppHost=false
+
+      - name: Smoke-test published API and Web
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ConnectionStrings__DiveHub: Server=invalid;Database=DiveHubCiSmoke;Integrated Security=True;Encrypt=True;TrustServerCertificate=False
+          Api__BaseUrl: http://127.0.0.1:5080/
+        run: |
+          set -euo pipefail
+          mkdir -p TestResults/CI
+          ASPNETCORE_URLS=http://127.0.0.1:5080 dotnet artifacts/api/DiveHub.Api.dll >TestResults/CI/api-smoke.log 2>&1 &
+          api_pid=$!
+          ASPNETCORE_URLS=http://127.0.0.1:5081 dotnet artifacts/web/DiveHub.Web.dll >TestResults/CI/web-smoke.log 2>&1 &
+          web_pid=$!
+          trap 'kill "$api_pid" "$web_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            curl --fail --silent http://127.0.0.1:5080/health >/dev/null && break
+            test "$attempt" -lt 30
+            sleep 1
+          done
+          for attempt in {1..30}; do
+            curl --fail --silent http://127.0.0.1:5081/health >/dev/null && \
+              curl --fail --silent http://127.0.0.1:5081/login >/dev/null && break
+            test "$attempt" -lt 30
+            sleep 1
+          done
+
+      - name: Upload test and publish artifacts
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dotnet-${{ github.run_id }}
+          path: |
+            TestResults/CI/
+            artifacts/api/
+            artifacts/web/
+          if-no-files-found: error
+          retention-days: 14
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan Git history with Gitleaks
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose .
+
+  containers:
+    name: Container build and vulnerability scan
+    needs: dotnet
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build API image without pushing
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: api
+          load: true
+          push: false
+          tags: divehub-api:ci
+
+      - name: Build Web image without pushing
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: web
+          load: true
+          push: false
+          tags: divehub-web:ci
+
+      - name: Scan API image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: divehub-api:ci
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: 1
+          version: v0.77.0
+
+      - name: Scan Web image
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: divehub-web:ci
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: 1
+          version: v0.77.0
+
+  sql-server:
+    name: Isolated SQL Server integration tests
+    if: github.event_name == 'workflow_dispatch' && inputs.run_sql_server_tests == true
+    runs-on:
+      - self-hosted
+      - Windows
+      - divehub-sql-test
+    timeout-minutes: 30
+    env:
+      DIVEHUB_SQLSERVER_TEST_CONNECTION: ${{ secrets.DIVEHUB_SQLSERVER_TEST_CONNECTION }}
+      DIVEHUB_SQLSERVER_TEST_EXPECTED_SERVER: ${{ secrets.DIVEHUB_SQLSERVER_TEST_EXPECTED_SERVER }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore and build tests
+        shell: pwsh
+        run: |
+          dotnet restore tests/DiveHub.Tests/DiveHub.Tests.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          dotnet build tests/DiveHub.Tests/DiveHub.Tests.csproj --no-restore --configuration Release -p:TreatWarningsAsErrors=true
+
+      - name: Run tests against disposable databases
+        shell: pwsh
+        run: dotnet test tests/DiveHub.Tests/DiveHub.Tests.csproj --no-build --configuration Release --results-directory TestResults/CI-SqlServer --report-trx
+
+      - name: Upload SQL Server test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sql-server-${{ github.run_id }}
+          path: TestResults/CI-SqlServer/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android validation build
+    if: github.event_name == 'workflow_dispatch' && inputs.run_android_build == true
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Restore MAUI workload
+        shell: pwsh
+        run: dotnet workload restore src/DiveHub.Mobile/DiveHub.Mobile.csproj
+
+      - name: Restore and build Android Release
+        shell: pwsh
+        run: |
+          dotnet restore src/DiveHub.Mobile/DiveHub.Mobile.csproj -p:NuGetAudit=true -p:NuGetAuditMode=all -p:TreatWarningsAsErrors=true
+          dotnet build src/DiveHub.Mobile/DiveHub.Mobile.csproj --no-restore --framework net10.0-android --configuration Release -p:EnableFirebaseMessaging=false -p:RunAOTCompilation=true -p:AndroidEnableProfiledAot=true -p:EnableLLVM=true -p:TreatWarningsAsErrors=true

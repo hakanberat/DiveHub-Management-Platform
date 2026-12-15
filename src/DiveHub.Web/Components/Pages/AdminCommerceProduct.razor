@@ -1,0 +1,60 @@
+@page "/admin/commerce/products/{Id:int}"
+@attribute [Authorize(Roles = "Admin")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Edit Product | Dive Hub</PageTitle>
+
+<section class="admin-page"><div class="container">
+    <div class="admin-heading"><div><span class="eyebrow dark">PRODUCT MANAGEMENT</span><h1>@(Product?.Name ?? "Product")</h1><p>Product details, variants, attributes and locally stored images.</p></div><a class="btn btn-secondary" href="/admin/commerce/catalog">Back to catalog</a></div>
+    @if (!string.IsNullOrWhiteSpace(Status)) { <div class="notice @(Status is "conflict" or "image-error" or "image-invalid" ? "error" : "success")">@Status.Replace('-', ' ')</div> }
+    <div class="admin-grid"><AdminSidebar Active="commerce" /><main class="admin-main">
+        @if (LoadError || Product is null) { <div class="notice error">The product could not be loaded.</div> }
+        else
+        {
+            <section class="commerce-panel"><h2>Product details</h2><ProductEditorForm Product="Product" Brands="Brands" Vendors="Vendors" Categories="Categories" Attributes="Attributes" /></section>
+            <section class="commerce-panel"><h2>Product images</h2>
+                <div class="product-image-admin-grid">
+                    @foreach (var image in Product.Images)
+                    {
+                        <article><img src="/store/products/@Product.Id/images/@image.Id" alt="@image.AltText" />
+                            <form method="post" action="/admin/commerce/actions/product-image/update" class="commerce-form compact-form"><CsrfField /><input type="hidden" name="ProductId" value="@Product.Id" /><input type="hidden" name="ImageId" value="@image.Id" />
+                                <label>Alternative text<input name="AltText" value="@image.AltText" maxlength="300" required /></label><label>Order<input name="SortOrder" type="number" min="0" max="10000" value="@image.SortOrder" required /></label><label class="check-label"><input type="checkbox" name="IsPrimary" value="true" checked="@image.IsPrimary" /> Primary</label><button class="btn btn-secondary">Update image</button>
+                            </form>
+                            <form method="post" action="/admin/commerce/actions/product-image/delete"><CsrfField /><input type="hidden" name="ProductId" value="@Product.Id" /><input type="hidden" name="ImageId" value="@image.Id" /><button class="link-danger" type="submit">Delete image</button></form>
+                        </article>
+                    }
+                </div>
+                <form method="post" enctype="multipart/form-data" action="/admin/commerce/actions/product-image" class="commerce-form"><CsrfField /><input type="hidden" name="ProductId" value="@Product.Id" />
+                    <label>Image<input type="file" name="Photo" accept="image/jpeg,image/png,image/webp" required /></label><label>Alternative text<input name="AltText" maxlength="300" required /></label><label class="check-label"><input type="checkbox" name="IsPrimary" value="true" /> Set as primary</label><button class="btn btn-primary">Upload image</button>
+                </form>
+            </section>
+        }
+    </main></div>
+</div></section>
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private CommerceProductItem? Product;
+    private IReadOnlyList<CommerceLookupItem> Brands = [], Vendors = [], Categories = [], Attributes = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Product = await CommerceApi.GetProductAsync(Id.ToString(), true, token);
+            Brands = await CommerceApi.GetLookupsAsync("brands", token, true) ?? [];
+            Vendors = await CommerceApi.GetLookupsAsync("vendors", token, true) ?? [];
+            Categories = await CommerceApi.GetLookupsAsync("categories", token, true) ?? [];
+            Attributes = await CommerceApi.GetLookupsAsync("attributes", token, true) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+}

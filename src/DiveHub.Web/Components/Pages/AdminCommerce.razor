@@ -1,0 +1,145 @@
+@page "/admin/commerce"
+@attribute [Authorize(Roles = "Admin")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Commerce Management | Dive Hub</PageTitle>
+
+<section class="admin-page"><div class="container">
+    <div class="admin-heading"><div><span class="eyebrow dark">COMMERCE CONTROL</span><h1>Store management</h1><p>Orders, payments, stock, reviews and customer support.</p></div><div class="inline-actions"><a class="btn btn-secondary" href="/admin/commerce/catalog">Catalog management</a><a class="btn btn-secondary" href="/store">View store</a></div></div>
+    @if (!string.IsNullOrWhiteSpace(Status)) { <div class="notice @(Status is "conflict" or "error" or "invalid" ? "error" : "success")">@Status.Replace('-', ' ')</div> }
+    <div class="admin-grid"><AdminSidebar Active="commerce" /><main class="admin-main">
+        @if (LoadError) { <div class="notice error">Commerce information could not be loaded.</div> }
+        else
+        {
+            @if (Dashboard is not null)
+            {
+                <section class="commerce-panel">
+                    <form method="get" action="/admin/commerce" class="inline-actions" aria-label="Sales report date range">
+                        <label>From<input type="date" name="from" value="@From?.ToString("yyyy-MM-dd")" /></label>
+                        <label>Through<input type="date" name="to" value="@To?.ToString("yyyy-MM-dd")" /></label>
+                        <button class="btn btn-secondary" type="submit">Apply report range</button>
+                        @if (From.HasValue || To.HasValue) { <a class="btn btn-secondary" href="/admin/commerce">Clear</a> }
+                    </form>
+                </section>
+                <div class="commerce-stats">
+                    <div><span>Orders</span><strong>@Dashboard.OrderCount</strong></div>
+                    <div><span>Out of stock</span><strong>@Dashboard.OutOfStockVariantCount</strong></div>
+                    <div><span>Low stock</span><strong>@Dashboard.LowStockVariantCount</strong></div>
+                    <div><span>Pending reviews</span><strong>@Dashboard.PendingReviewCount</strong></div>
+                    <div><span>Open support</span><strong>@Dashboard.OpenSupportCount</strong></div>
+                </div>
+                <section class="commerce-panel commerce-report-grid">
+                    <div><h2>Orders by status</h2>@foreach (var item in Dashboard.OrdersByStatus.OrderBy(x => x.Key)) { <p>@item.Key · <strong>@item.Value</strong></p> }</div>
+                    <div><h2>Realized payments</h2>@foreach (var total in Dashboard.RealizedPayments) { <p><strong>@total.Amount.ToString("N2") @total.Currency</strong></p> }</div>
+                    <div><h2>Top products</h2>@foreach (var item in Dashboard.TopProducts) { <p>@item.ProductName · @item.Quantity · @item.Amount.ToString("N2") @item.Currency</p> }</div>
+                    <div><h2>Category sales</h2>@foreach (var item in Dashboard.CategorySales) { <p>@item.Name · @item.Amount.ToString("N2") @item.Currency</p> }</div>
+                    <div><h2>Brand sales</h2>@foreach (var item in Dashboard.BrandSales) { <p>@item.Name · @item.Amount.ToString("N2") @item.Currency</p> }</div>
+                </section>
+            }
+
+            <section class="commerce-panel">
+                <h2>Orders and payments</h2>
+                <div class="order-list">
+                    @foreach (var order in Orders)
+                    {
+                        <article class="order-card"><header><div><span class="product-meta">@order.Number · @order.CreatedAtUtc.ToString("g")</span><h3>@order.Total.ToString("N2") @order.Currency</h3></div><span class="commerce-badge">@order.Status</span></header>
+                            <p>@order.ShippingFullName · @order.ShippingAddress</p>
+                            @if (order.Payment is { Status: CommercePaymentStatus.Pending } payment)
+                            { <form method="post" action="/admin/commerce/actions/payment" class="inline-actions"><CsrfField /><input type="hidden" name="PaymentId" value="@payment.Id" /><input name="ProviderReference" maxlength="120" placeholder="Provider reference" /><button class="btn btn-primary" name="Approved" value="true">Approve payment</button><button class="btn btn-secondary" name="Approved" value="false">Reject</button></form> }
+                            @if (order.Status is CommerceOrderStatus.Paid or CommerceOrderStatus.Processing or CommerceOrderStatus.Shipped)
+                            { <form method="post" action="/admin/commerce/actions/order-status" class="inline-actions"><CsrfField /><input type="hidden" name="OrderId" value="@order.Id" /><select name="Status" required><option value="">Next status</option>@foreach (var status in NextStatuses(order.Status)) { <option value="@status">@status</option> }</select><input name="Note" maxlength="500" placeholder="Optional note" /><button class="btn btn-primary">Update</button></form> }
+                            @if (order.Status == CommerceOrderStatus.Processing && order.Shipment is null)
+                            { <form method="post" action="/admin/commerce/actions/shipment" class="inline-actions"><CsrfField /><input type="hidden" name="OrderId" value="@order.Id" /><select name="ShippingCompanyId" required><option value="">Shipping company</option>@foreach (var company in ShippingCompanies.Where(x => x.IsActive)) { <option value="@company.Id">@company.Name</option> }</select><input name="TrackingNumber" maxlength="120" required placeholder="Tracking number" /><button class="btn btn-primary">Create shipment</button></form> }
+                        </article>
+                    }
+                </div>
+            </section>
+
+            <section class="commerce-panel"><h2>Catalog and stock</h2>
+                <div class="admin-product-list">
+                    @foreach (var product in Products)
+                    { <article><div><strong>@product.Name</strong><span>@product.Brand · @product.Category · @(product.IsPublished ? "Published" : "Draft")</span></div>
+                        @foreach (var variant in product.Variants)
+                        { <form method="post" action="/admin/commerce/actions/inventory" class="inline-actions"><CsrfField /><input type="hidden" name="VariantId" value="@variant.Id" /><span>@variant.Name · stock @variant.Stock</span><input type="number" name="QuantityDelta" required placeholder="± quantity" /><input name="Reason" maxlength="300" required placeholder="Reason" /><button class="btn btn-secondary">Adjust</button></form> }
+                    </article> }
+                </div>
+            </section>
+
+            <section class="commerce-panel"><h2>Recent stock movements</h2>
+                @if (InventoryMovements.Count == 0)
+                { <div class="empty-state"><h3>No stock movements</h3><p>Auditable movements will appear after checkout, cancellation or an authorized adjustment.</p></div> }
+                else
+                {
+                    <div class="admin-product-list">
+                        @foreach (var movement in InventoryMovements)
+                        {
+                            <article><div><strong>@movement.ProductName · @movement.VariantName</strong><span>@movement.Sku · @movement.CreatedAtUtc.ToString("g") · @movement.Type</span><span>@movement.Reason</span></div><div><strong>@(movement.QuantityDelta > 0 ? "+" : "")@movement.QuantityDelta</strong><span>Balance @movement.BalanceAfter</span></div></article>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="commerce-panel"><h2>Review moderation</h2>
+                @foreach (var review in Reviews.Where(x => x.Status == ProductReviewStatus.Pending))
+                { <article class="moderation-item"><strong>@review.Title</strong><p>@review.Content</p><form method="post" action="/admin/commerce/actions/review" class="inline-actions"><CsrfField /><input type="hidden" name="ReviewId" value="@review.Id" /><button class="btn btn-primary" name="Status" value="Approved">Approve</button><button class="btn btn-secondary" name="Status" value="Rejected">Reject</button></form></article> }
+            </section>
+
+            <section class="commerce-panel"><h2>Customer support</h2>
+                @foreach (var thread in Threads.Where(x => x.Status != CustomerSupportStatus.Resolved))
+                { <article class="support-thread"><header><h3>@thread.Subject</h3><span class="commerce-badge">@thread.Status</span></header>@foreach (var message in thread.Messages) { <p><strong>@(message.IsAdminReply ? "Admin" : "Customer"):</strong> @message.Content</p> }
+                    <form method="post" action="/admin/commerce/actions/support/reply" class="inline-actions"><CsrfField /><input type="hidden" name="ThreadId" value="@thread.Id" /><input name="Message" maxlength="5000" required placeholder="Reply" /><button class="btn btn-primary">Reply</button></form>
+                    <form method="post" action="/admin/commerce/actions/support/status" class="inline-actions"><CsrfField /><input type="hidden" name="ThreadId" value="@thread.Id" /><select name="Status">@foreach (var value in Enum.GetValues<CustomerSupportStatus>()) { <option value="@value">@value</option> }</select><button class="btn btn-secondary">Change status</button></form>
+                </article> }
+            </section>
+        }
+    </main></div>
+</div></section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public DateOnly? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public DateOnly? To { get; set; }
+    private CommerceDashboardItem? Dashboard;
+    private IReadOnlyList<CommerceProductItem> Products = [];
+    private IReadOnlyList<CommerceOrderItemDto> Orders = [];
+    private IReadOnlyList<ProductReviewItem> Reviews = [];
+    private IReadOnlyList<SupportThreadItem> Threads = [];
+    private IReadOnlyList<ShippingCompanyItem> ShippingCompanies = [];
+    private IReadOnlyList<InventoryMovementItem> InventoryMovements = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            DateTime? fromUtc = From.HasValue
+                ? DateTime.SpecifyKind(From.Value.ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc)
+                : null;
+            DateTime? toUtc = To.HasValue
+                ? DateTime.SpecifyKind(To.Value.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Utc)
+                : null;
+            Dashboard = await CommerceApi.GetDashboardAsync(token, fromUtc, toUtc);
+            Products = (await CommerceApi.GetProductsAsync("?pageSize=60&sort=newest", true, token))?.Items ?? [];
+            Orders = await CommerceApi.GetOrdersAsync(token, true) ?? [];
+            Reviews = await CommerceApi.GetReviewsAsync(token, true) ?? [];
+            Threads = await CommerceApi.GetSupportAsync(token, true) ?? [];
+            ShippingCompanies = await CommerceApi.GetShippingCompaniesAsync(token, true) ?? [];
+            InventoryMovements = await CommerceApi.GetInventoryAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+
+    private static IEnumerable<CommerceOrderStatus> NextStatuses(CommerceOrderStatus current) => current switch
+    {
+        CommerceOrderStatus.Paid => [CommerceOrderStatus.Processing],
+        CommerceOrderStatus.Processing => [CommerceOrderStatus.Shipped],
+        CommerceOrderStatus.Shipped => [CommerceOrderStatus.Delivered],
+        _ => []
+    };
+}

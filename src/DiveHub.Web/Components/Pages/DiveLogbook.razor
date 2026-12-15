@@ -1,0 +1,148 @@
+@page "/logbook"
+
+@attribute [Authorize(Roles = "Customer")]
+
+@using System.Globalization
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authorization
+@using DiveHub.Application
+@using DiveHub.Web.Services
+
+@inject IHttpContextAccessor RequestContext
+@inject DiveLogbookApiClient LogbookApi
+
+<PageTitle>My Dive Logbook | Dive Hub</PageTitle>
+
+<section class="booking-page">
+    <div class="container">
+        <div class="booking-heading">
+            <span class="eyebrow dark">PERSONAL DIVE LOGBOOK</span>
+            <h1>My Dive Logbook</h1>
+            <p>Your completed dive records are private to your account and separate from bookings.</p>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(StatusMessage))
+        {
+            <div class="notice @(Status is "created" or "updated" or "deleted" ? "success" : "error")" role="status">
+                @StatusMessage
+            </div>
+        }
+
+        <div class="reservation-stats">
+            <div class="reservation-stat"><span>Total Dives</span><strong>@Stats.TotalDives</strong></div>
+            <div class="reservation-stat"><span>Underwater Time</span><strong>@FormatDuration(Stats.TotalBottomTimeMinutes)</strong></div>
+            <div class="reservation-stat"><span>Maximum Depth</span><strong>@Stats.MaxDepthMeters.ToString("0.0", CultureInfo.InvariantCulture) m</strong></div>
+        </div>
+
+        <div class="booking-card">
+            <div class="form-actions">
+                <a class="btn btn-primary" href="/logbook/new">Log a Dive</a>
+            </div>
+
+            <form method="get" action="/logbook" class="form-actions" role="search">
+                <div class="form-field">
+                    <label for="logbook-search">Search site, location, buddy, instructor or notes</label>
+                    <input id="logbook-search" name="search" value="@Search" maxlength="100" />
+                </div>
+                <button class="btn btn-secondary" type="submit">Search</button>
+                @if (!string.IsNullOrWhiteSpace(Search))
+                {
+                    <a class="btn btn-secondary" href="/logbook">Clear</a>
+                }
+            </form>
+        </div>
+
+        @if (LoadError)
+        {
+            <div class="notice error" role="alert">Your logbook could not be loaded. Check your session or API connection.</div>
+        }
+        else if (Entries.Count == 0)
+        {
+            <div class="empty-state">
+                <h2>No matching dives</h2>
+                <p>Log your first completed dive, or change the search terms.</p>
+                <a class="btn btn-primary" href="/logbook/new">Log a Dive</a>
+            </div>
+        }
+        else
+        {
+            <div class="reservation-list">
+                @foreach (var entry in Entries)
+                {
+                    <article class="reservation-card">
+                        <div class="reservation-card-header">
+                            <div>
+                                <span class="reservation-number">Dive #@entry.DiveNumber</span>
+                                <h2>@entry.DiveSite</h2>
+                                <p>@entry.DiveDate.ToString("dd MMM yyyy", CultureInfo.InvariantCulture)@(!string.IsNullOrWhiteSpace(entry.Location) ? $" · {entry.Location}" : "")</p>
+                            </div>
+                            <strong>@entry.MaxDepthMeters.ToString("0.0", CultureInfo.InvariantCulture) m</strong>
+                        </div>
+                        <div class="reservation-details">
+                            <div><span>Bottom Time</span><strong>@entry.BottomTimeMinutes min</strong></div>
+                            <div><span>Buddy</span><strong>@(entry.DiveBuddy ?? "—")</strong></div>
+                            <div><span>Water</span><strong>@(entry.WaterTemperatureCelsius.HasValue ? $"{entry.WaterTemperatureCelsius:0.0} °C" : "—")</strong></div>
+                        </div>
+                        <div class="form-actions">
+                            <a class="btn btn-secondary" href="@($"/logbook/{entry.Id}/edit")">View / Edit</a>
+                            <form method="post" action="@($"/logbook/{entry.Id}/delete")">
+                                <CsrfField />
+                                <input type="hidden" name="RowVersion" value="@Convert.ToBase64String(entry.RowVersion)" />
+                                <button class="btn btn-secondary" type="submit">Delete</button>
+                            </form>
+                        </div>
+                    </article>
+                }
+            </div>
+        }
+    </div>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "search")]
+    public string? Search { get; set; }
+
+    [SupplyParameterFromQuery(Name = "status")]
+    public string? Status { get; set; }
+
+    private IReadOnlyList<DiveLogEntryDto> Entries = [];
+    private DiveLogbookStats Stats = new(0, 0, 0, null, null);
+    private bool LoadError;
+
+    private string? StatusMessage => Status switch
+    {
+        "created" => "Dive entry created.",
+        "updated" => "Dive entry updated.",
+        "deleted" => "Dive entry deleted.",
+        "conflict" => "The dive changed in another session. Reload and try again.",
+        "missing" => "The requested dive entry was not found.",
+        _ => null
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        LoadError = false;
+        var context = RequestContext.HttpContext;
+        var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            LoadError = true;
+            return;
+        }
+
+        try
+        {
+            var entriesTask = LogbookApi.ListAsync(token, Search, context!.RequestAborted);
+            var statsTask = LogbookApi.GetStatsAsync(token, context.RequestAborted);
+            await Task.WhenAll(entriesTask, statsTask);
+            Entries = await entriesTask;
+            Stats = await statsTask;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        {
+            LoadError = true;
+        }
+    }
+
+    private static string FormatDuration(int minutes) => $"{minutes / 60}h {minutes % 60}m";
+}

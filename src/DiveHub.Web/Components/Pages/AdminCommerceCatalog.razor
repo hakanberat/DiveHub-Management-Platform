@@ -1,0 +1,98 @@
+@page "/admin/commerce/catalog"
+@attribute [Authorize(Roles = "Admin")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>Commerce Catalog | Dive Hub</PageTitle>
+
+<section class="admin-page"><div class="container">
+    <div class="admin-heading"><div><span class="eyebrow dark">CATALOG MANAGEMENT</span><h1>Products and definitions</h1><p>Manage the catalog without creating runtime sample data.</p></div><a class="btn btn-secondary" href="/admin/commerce">Commerce dashboard</a></div>
+    @if (!string.IsNullOrWhiteSpace(Status)) { <div class="notice @(Status == "error" || Status == "invalid" ? "error" : "success")">@Status.Replace('-', ' ')</div> }
+    <div class="admin-grid"><AdminSidebar Active="commerce" /><main class="admin-main">
+        @if (LoadError) { <div class="notice error">Catalog information could not be loaded.</div> }
+        else
+        {
+            <section class="commerce-panel">
+                <div class="panel-header"><div><h2>Products</h2><p>Each product can contain multiple independently priced variants.</p></div></div>
+                <div class="admin-product-list">
+                    @foreach (var product in Products)
+                    { <article><div><strong>@product.Name</strong><span>@product.ProductCode · @product.Brand · @product.Category · @product.Variants.Count variants</span></div><a class="btn btn-secondary" href="/admin/commerce/products/@product.Id">Edit product and images</a></article> }
+                </div>
+                <details class="admin-create-block"><summary>Create product</summary>
+                    <ProductEditorForm Product="null" Brands="Brands" Vendors="Vendors" Categories="Categories" Attributes="Attributes" />
+                </details>
+            </section>
+
+            <div class="catalog-definition-grid">
+                <section class="commerce-panel"><h2>Brands</h2><p>@string.Join(", ", Brands.Select(x => x.Name))</p><LookupCreateForm Kind="brands" /></section>
+                <section class="commerce-panel"><h2>Vendors</h2><p>@string.Join(", ", Vendors.Select(x => x.Name))</p><LookupCreateForm Kind="vendors" ShowContact="true" /></section>
+                <section class="commerce-panel"><h2>Categories</h2><p>@string.Join(", ", Categories.Select(x => x.Name))</p><LookupCreateForm Kind="categories" Categories="Categories" /></section>
+                <section class="commerce-panel"><h2>Product attributes</h2><p>@string.Join(", ", Attributes.Select(x => x.Name))</p>
+                    <form method="post" action="/admin/commerce/actions/attribute" class="commerce-form"><CsrfField />
+                        <label>Name<input name="Name" maxlength="120" required /></label><label>Unit<input name="Unit" maxlength="40" /></label>
+                        <label>Category<select name="CategoryId"><option value="">All categories</option>@foreach (var item in Categories) { <option value="@item.Id">@item.Name</option> }</select></label>
+                        <label class="check-label"><input type="checkbox" name="IsFilterable" value="true" /> Filterable</label><label class="check-label"><input type="checkbox" name="IsSearchable" value="true" /> Searchable</label>
+                        <button class="btn btn-secondary" type="submit">Add attribute</button>
+                    </form>
+                </section>
+            </div>
+
+            <section class="commerce-panel"><h2>Collections</h2><p>@string.Join(", ", Collections.Select(x => x.Name))</p>
+                <form method="post" action="/admin/commerce/actions/collection" class="commerce-form form-grid"><CsrfField />
+                    <label>Name<input name="Name" maxlength="140" required /></label><label>Slug<input name="Slug" maxlength="160" pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required /></label>
+                    <label>Type<select name="Kind">@foreach (var kind in Enum.GetValues<CommerceCollectionKind>()) { <option value="@kind">@kind</option> }</select></label><label>Sort order<input type="number" name="SortOrder" value="0" /></label>
+                    <label class="span-2">Description<textarea name="Description" maxlength="1000"></textarea></label><label class="span-2">Product IDs (comma-separated)<input name="ProductIds" placeholder="12, 18, 24" /></label>
+                    <label class="check-label"><input type="checkbox" name="IsActive" value="true" checked /> Active</label><button class="btn btn-secondary" type="submit">Create collection</button>
+                </form>
+            </section>
+
+            <section class="commerce-panel"><h2>Promotions</h2>
+                @foreach (var promotion in Promotions) { <p><strong>@promotion.Name</strong> · @promotion.DiscountPercent% · @promotion.StartsAtUtc.ToString("u") – @promotion.EndsAtUtc.ToString("u")</p> }
+                <form method="post" action="/admin/commerce/actions/promotion" class="commerce-form form-grid"><CsrfField />
+                    <label>Name<input name="Name" maxlength="160" required /></label><label>Discount %<input name="DiscountPercent" type="number" min="0.01" max="99.99" step="0.01" required /></label>
+                    <label>Product ID<input name="ProductId" type="number" min="1" /></label><label>Variant ID<input name="VariantId" type="number" min="1" /></label>
+                    <label>Starts (UTC)<input name="StartsAtUtc" type="datetime-local" required /></label><label>Ends (UTC)<input name="EndsAtUtc" type="datetime-local" required /></label>
+                    <label class="check-label"><input type="checkbox" name="IsActive" value="true" checked /> Active</label><p>Choose either a product or a variant, never both.</p>
+                    <button class="btn btn-secondary span-2" type="submit">Create promotion</button>
+                </form>
+            </section>
+
+            <section class="commerce-panel"><h2>Shipping companies</h2><p>@string.Join(", ", ShippingCompanies.Select(x => x.Name))</p>
+                <form method="post" action="/admin/commerce/actions/shipping-company" class="commerce-form form-grid"><CsrfField />
+                    <label>Name<input name="Name" maxlength="160" required /></label><label>Email<input name="Email" type="email" maxlength="254" /></label><label>Phone<input name="Phone" maxlength="50" /></label>
+                    <label class="check-label"><input type="checkbox" name="IsActive" value="true" checked /> Active</label><button class="btn btn-secondary" type="submit">Add shipping company</button>
+                </form>
+            </section>
+        }
+    </main></div>
+</div></section>
+
+@code {
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    private IReadOnlyList<CommerceProductItem> Products = [];
+    private IReadOnlyList<CommerceLookupItem> Brands = [], Vendors = [], Categories = [], Attributes = [], Collections = [];
+    private IReadOnlyList<PromotionItem> Promotions = [];
+    private IReadOnlyList<ShippingCompanyItem> ShippingCompanies = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Products = (await CommerceApi.GetProductsAsync("?pageSize=60&sort=newest", true, token))?.Items ?? [];
+            Brands = await CommerceApi.GetLookupsAsync("brands", token, true) ?? [];
+            Vendors = await CommerceApi.GetLookupsAsync("vendors", token, true) ?? [];
+            Categories = await CommerceApi.GetLookupsAsync("categories", token, true) ?? [];
+            Attributes = await CommerceApi.GetLookupsAsync("attributes", token, true) ?? [];
+            Collections = await CommerceApi.GetLookupsAsync("collections", token, true) ?? [];
+            Promotions = await CommerceApi.GetPromotionsAsync(token, true) ?? [];
+            ShippingCompanies = await CommerceApi.GetShippingCompaniesAsync(token, true) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+}

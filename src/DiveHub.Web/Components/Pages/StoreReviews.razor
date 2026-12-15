@@ -1,0 +1,40 @@
+@page "/store/reviews"
+@attribute [Authorize(Roles = "Customer")]
+
+@using Microsoft.AspNetCore.Authentication
+@inject IHttpContextAccessor RequestContext
+@inject CommerceApiClient CommerceApi
+
+<PageTitle>My Reviews | Dive Hub</PageTitle>
+
+<section class="commerce-page"><div class="container commerce-narrow">
+    <header class="commerce-hero"><div><span class="eyebrow dark">PRODUCT FEEDBACK</span><h1>My reviews</h1><p>Track reviews you submitted and their moderation status.</p></div></header>
+    @if (LoadError) { <div class="notice error">Reviews could not be loaded.</div> }
+    else if (Reviews.Count == 0) { <div class="empty-state"><h2>No reviews yet</h2><p>You can review delivered products from your order history.</p><a class="btn btn-primary" href="/store/orders">View orders</a></div> }
+    else
+    {
+        <div class="order-list">
+            @foreach (var review in Reviews)
+            {
+                <article class="order-card"><header><div><span class="product-meta">@review.CreatedAtUtc.ToString("g")</span><h2>@review.ProductName</h2></div><span class="commerce-badge">@review.Status</span></header><h3>@review.Title</h3><p>@review.Content</p></article>
+            }
+        </div>
+    }
+</div></section>
+
+@code {
+    private IReadOnlyList<ProductReviewItem> Reviews = [];
+    private bool LoadError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var context = RequestContext.HttpContext;
+        try
+        {
+            var token = context is null ? null : await context.GetTokenAsync("DiveHubWeb", "access_token");
+            if (string.IsNullOrWhiteSpace(token)) { LoadError = true; return; }
+            Reviews = await CommerceApi.GetReviewsAsync(token) ?? [];
+        }
+        catch (Exception error) when (error is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException) { LoadError = true; }
+    }
+}
